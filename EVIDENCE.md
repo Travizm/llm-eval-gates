@@ -7,7 +7,7 @@ Machine: macOS 27.2 (arm64). Python 3.14.9 in the default `uv` venv; the suite a
 |---|---|---|
 | install + tests | `uv venv && uv pip install -e '.[dev]' && uv run pytest -q` | `32 passed in 1.22s` |
 | tests on 3.11 | `uv run --python 3.11 pytest -q` | `32 passed in 1.20s` |
-| clean-clone install | `git clone <repo> /tmp/leg-clone && cd /tmp/leg-clone && uv venv && uv pip install -e '.[dev]' && uv run pytest -q` | `32 passed in 1.24s` |
+| clean-clone install | `git clone <repo> /tmp/leg-clone && cd /tmp/leg-clone && uv venv && uv pip install -e '.[dev]' && uv run pytest -q` | `32 passed in 1.39s` |
 | secrets (working tree) | `gitleaks dir .` | `no leaks found` (exit 0) |
 | secrets (history) | `gitleaks git .` | `no leaks found` |
 | private strings | `grep -rnE` for four internal strings (home-directory path, internal repo name, vault CLI, tooling dir) | 0 lines |
