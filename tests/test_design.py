@@ -1,4 +1,4 @@
-"""Tests for evalgate.design — the fixture set that shipped with the original design gate."""
+"""Tests for evalgate.design — floor, resolution and red-flag fixtures."""
 import json
 import subprocess
 import sys
@@ -14,8 +14,7 @@ from evalgate.design import (
     required_n_paired_binary,
 )
 
-
-# --- the permutation floor (W4a fixtures) ---------------------------------------------------------
+# --- the permutation floor -------------------------------------------------------------------------
 
 def test_floor_refuses_3v3():
     r = check({"design": "unpaired", "strata": [3], "m": 1})
@@ -118,7 +117,7 @@ def test_red_flags_best_of_k_unadjusted():
 
 def _run(*args):
     return subprocess.run([sys.executable, "-m", "evalgate.design", *args],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, check=False)
 
 
 def test_cli_exit_codes():
@@ -138,3 +137,48 @@ def test_cli_claim(tmp_path):
     r = _run("--claim", str(p))
     assert r.returncode == 1
     assert "CLAIM REFUSED" in r.stdout
+
+
+# --- v0.1.1: exact power, multiplicity, validation ------------------------------------------------
+
+def test_exact_power_zero_when_floor_fails():
+    r = check({"design": "paired", "n": 3, "m": 1, "p1": 0.67, "p2": 0.33, "rho": 0.0})
+    assert r["decision"] == "REFUSE"
+    assert r["power"] == 0.0
+
+
+def test_multiplicity_uses_alpha_over_m():
+    base = {"design": "paired", "n": 1200, "m": 1, "p1": 0.65, "p2": 0.60, "rho": 0.30}
+    r1 = check(base)
+    r10 = check(dict(base, m=10))
+    assert r1["alpha_used"] == pytest.approx(0.05)
+    assert r1["verdict"] == "ALLOW"
+    assert r10["alpha_used"] == pytest.approx(0.005)
+    assert r10["verdict"] == "REJECT"
+
+
+def test_unpaired_resolution_inputs_raise():
+    with pytest.raises(ValueError):
+        check({"design": "unpaired", "strata": [4], "m": 1, "delta": 0.2, "sd_diff": 0.5})
+
+
+def test_invalid_n_and_m_raise():
+    with pytest.raises(ValueError):
+        check({"design": "paired", "n": 0, "m": 1})
+    with pytest.raises(ValueError):
+        check({"design": "unpaired", "strata": [4], "m": 0})
+
+
+def test_cli_claim_unpaired_line(tmp_path):
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"design": "unpaired", "strata": [3], "m": 1}))
+    r = _run("--claim", str(p))
+    assert r.returncode == 1
+    assert "strata=[3]" in r.stdout and "n=None" not in r.stdout
+
+
+def test_cli_claim_rejects_other_flags(tmp_path):
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"design": "paired", "n": 3, "m": 1}))
+    r = _run("--claim", str(p), "--n", "3")
+    assert r.returncode == 2

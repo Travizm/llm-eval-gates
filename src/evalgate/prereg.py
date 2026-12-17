@@ -21,7 +21,7 @@ import hashlib
 import os
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 HEADER = (
@@ -34,7 +34,7 @@ HEADER = (
 
 
 def run(*args, cwd=None, check=True):
-    p = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
     if check and p.returncode != 0:
         raise RuntimeError(f"{' '.join(args)}\n{p.stderr.strip()}")
     return p.stdout.strip()
@@ -50,14 +50,17 @@ def sha_file(p: Path) -> str:
 
 def repo_root(cwd=None) -> Path:
     p = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd or os.getcwd(),
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, check=False)
     if p.returncode != 0:
         raise SystemExit("not inside a git repository")
     return Path(p.stdout.strip()).resolve()
 
 
-def ensure_sidecar(p: Path) -> str:
-    """Check (or write) the sidecar. Legacy sidecars are named <stem>.sha256; new ones <name>.sha256."""
+def ensure_sidecar(p: Path) -> Path:
+    """Return the sidecar path for p (existing, verified) or write <name>.sha256.
+
+    Legacy sidecars are named <stem>.sha256; either name is accepted. Raises if an existing
+    sidecar's hash differs from the file."""
     p = Path(p)
     h = sha_file(p)
     cands = [p.with_name(p.name + ".sha256"), p.with_name(p.stem + ".sha256")]
@@ -68,11 +71,11 @@ def ensure_sidecar(p: Path) -> str:
             if token != h:
                 raise SystemExit(f"REFUSE: {p} sha256 {h[:12]}… != sidecar {token[:12]}… "
                                  f"(the file changed since its sidecar was written)")
-            return h
+            return side
     side = cands[0]
     side.write_text(f"{h}  {p.name}\n")
     print(f"wrote sidecar {side.name}")
-    return h
+    return side
 
 
 def ledger_rows(ledger: Path):
@@ -103,15 +106,16 @@ def _ledger_for(root: Path, ledger=None) -> Path:
 def stamp(files, mode=None, ledger=None, cwd=None):
     root = repo_root(cwd)
     if mode is None:
-        mode = "pre-run " + datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        mode = "pre-run " + datetime.now(UTC).strftime("%Y-%m-%d")
     rel = []
     for f in files:
         p = Path(f).resolve()
         if not p.is_file():
             raise SystemExit(f"not a file: {f}")
-        h = ensure_sidecar(p)
+        side = ensure_sidecar(p)
+        h = sha_file(p)
         r = p.relative_to(root).as_posix()
-        rel.append((p, p.with_name(p.name + ".sha256"), h, r))
+        rel.append((p, side, h, r))
     paths = [x[3] for x in rel] + [x[1].relative_to(root).as_posix() for x in rel]
     run("git", "add", "--", *paths, cwd=root)
     names = ", ".join(Path(x[3]).name for x in rel)
@@ -125,7 +129,7 @@ def stamp(files, mode=None, ledger=None, cwd=None):
         raise SystemExit(f"REFUSE: commit carried paths outside the request: {sorted(got)}")
     rows = []
     for p, side, h, r in rel:
-        blob = subprocess.run(["git", "show", f"{commit}:{r}"], cwd=root, capture_output=True).stdout
+        blob = subprocess.run(["git", "show", f"{commit}:{r}"], cwd=root, capture_output=True, check=False).stdout
         if sha_bytes(blob) != h:
             raise SystemExit(f"REFUSE: committed blob of {r} does not match sidecar")
         rows.append([r, h, commit, committed_at, mode])
@@ -149,7 +153,7 @@ def verify(ledger=None, cwd=None):
     bad = 0
     for r in rows:
         f, h, commit, at, mode = r
-        blob = subprocess.run(["git", "show", f"{commit}:{f}"], cwd=root, capture_output=True).stdout
+        blob = subprocess.run(["git", "show", f"{commit}:{f}"], cwd=root, capture_output=True, check=False).stdout
         ok = sha_bytes(blob) == h
         wp = root / f
         wok = wp.exists() and sha_file(wp) == h

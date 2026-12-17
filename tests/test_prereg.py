@@ -54,19 +54,33 @@ def test_commit_contains_only_named_paths(gitrepo):
     (gitrepo / "other.txt").write_text("untracked neighbour\n")
     prereg.stamp(["D0-TEST.md"])
     first = subprocess.run(["git", "rev-list", "--max-parents=0", "HEAD"], cwd=gitrepo,
-                           capture_output=True, text=True).stdout.split()[0]
+                           capture_output=True, text=True, check=False).stdout.split()[0]
     # the commit before the ledger commit is the prereg commit (HEAD~1)
     names = subprocess.run(["git", "show", "--name-only", "--format=", "HEAD~1"], cwd=gitrepo,
-                           capture_output=True, text=True).stdout.split()
+                           capture_output=True, text=True, check=False).stdout.split()
     assert set(names) <= {"D0-TEST.md", "D0-TEST.md.sha256"}
     status = subprocess.run(["git", "status", "--porcelain"], cwd=gitrepo,
-                            capture_output=True, text=True).stdout
+                            capture_output=True, text=True, check=False).stdout
     assert "?? other.txt" in status
     assert first  # sanity: initial commit exists
 
 
 def test_prereg_cli_help():
     r = subprocess.run([sys.executable, "-m", "evalgate.prereg", "--help"],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, check=False)
     assert r.returncode == 0
     assert "--verify" in r.stdout
+
+
+def test_legacy_stem_sidecar_is_stamped(gitrepo):
+    p = gitrepo / "D0-TEST.md"
+    p.write_text("frozen text\n")
+    legacy = gitrepo / "D0-TEST.sha256"
+    legacy.write_text(f"{prereg.sha_file(p)}  D0-TEST.md\n")
+    rc = prereg.stamp(["D0-TEST.md"])
+    assert rc == 0
+    # the legacy sidecar was used; no second sidecar was created
+    assert ("D0-TEST.md.sha256" in [x.name for x in gitrepo.iterdir()]) is False
+    names = subprocess.run(["git", "show", "--name-only", "--format=", "HEAD~1"],
+                           cwd=gitrepo, capture_output=True, text=True, check=False).stdout.split()
+    assert set(names) == {"D0-TEST.md", "D0-TEST.sha256"}

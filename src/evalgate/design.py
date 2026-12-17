@@ -92,19 +92,30 @@ def mde_paired(n, sd_diff, alpha=0.05, power=0.8, sidedness="two"):
 def check(spec):
     """spec: design ('unpaired'|'paired'), strata (list of n per stratum, unpaired) or n (pairs, paired),
     m (declared pairs), correction ('holm'|'bonferroni'|'none'), sidedness ('two'|'one'), alpha.
-    Optional resolution inputs (paired): p1, p2, rho  OR  delta, sd_diff. Optional power (target, 0.8)."""
+    Optional resolution inputs (paired only): p1, p2, rho  OR  delta, sd_diff. Optional power (target, 0.8).
+    The resolution arithmetic uses the corrected level alpha/m (the smallest Holm step) when a
+    correction is declared; `alpha_used` in the result records the level actually used."""
     design = spec["design"]
     alpha = spec.get("alpha", 0.05)
     m = spec.get("m", 1)
     corr = spec.get("correction", "holm")
     sided = spec.get("sidedness", "two")
     target = spec.get("power", 0.8)
+    if int(m) < 1:
+        raise ValueError("m must be >= 1")
     if design == "unpaired":
-        N = label_space("unpaired", strata=spec["strata"])
-        n_obs = sum(spec["strata"])
-    else:
+        strata = spec.get("strata")
+        if not strata or any(int(ns) < 1 for ns in strata):
+            raise ValueError("unpaired: strata must be a non-empty list of n >= 1")
+        N = label_space("unpaired", strata=strata)
+        n_obs = sum(strata)
+    elif design == "paired":
+        if int(spec.get("n", 0)) < 1:
+            raise ValueError("paired: n must be >= 1")
         N = label_space("paired", n=spec["n"])
         n_obs = spec["n"]
+    else:
+        raise ValueError(design)
     # the extreme arrangement and its complement are always attainable -> min p = 2/N two-sided
     k = 2 if sided == "two" else 1
     p_min = k / N
@@ -120,6 +131,7 @@ def check(spec):
     out = {"design": design, "strata": spec.get("strata"), "n": spec.get("n"), "m": m,
            "correction": corr, "sidedness": sided, "label_space": N,
            "p_min_best_case": round(p_min, 6), "threshold": round(threshold, 6),
+           "alpha_used": round(threshold, 6),
            "decision": decision,
            "verdict": None, "n_star": None, "mde": None, "resolution": None,
            "power": None, "target_power": target}
@@ -133,16 +145,20 @@ def check(spec):
         delta = abs(spec["p1"] - spec["p2"])
         sd_diff = paired_sd_diff(spec["p1"], spec["p2"], spec.get("rho", 0.0))
     elif "delta" in spec and "sd_diff" in spec:
+        if design != "paired":
+            raise ValueError("delta/sd_diff resolution inputs are for a paired design")
         delta, sd_diff = spec["delta"], spec["sd_diff"]
 
     if delta is None or sd_diff is None:
         out["verdict"] = "INCONCLUSIVE" if floor_ok else "REJECT"
         return out
 
-    n_star = required_n_paired(delta, sd_diff, alpha, target, sided)
-    pw = achieved_power(n_obs, delta, sd_diff, alpha, sided)
-    out.update(n_star=math.ceil(n_star), power=round(pw, 4),
-               mde=round(mde_paired(n_obs, sd_diff, alpha, target, sided), 6),
+    n_star = required_n_paired(delta, sd_diff, threshold, target, sided)
+    pw = achieved_power(n_obs, delta, sd_diff, threshold, sided)
+    out.update(n_star=math.ceil(n_star),
+               # exact permutation power is 0 when the floor cannot reach the threshold at all
+               power=0.0 if not floor_ok else round(pw, 4),
+               mde=round(mde_paired(n_obs, sd_diff, threshold, target, sided), 6),
                resolution=round(n_obs / n_star, 4))
     out["verdict"] = "REJECT" if (not floor_ok or pw < target) else "ALLOW"
     return out
@@ -209,6 +225,8 @@ def main(argv=None):
     ap = _build_parser()
     a = ap.parse_args(sys.argv[1:] if argv is None else argv)
     if a.claim:
+        if any(v is not None for v in (a.design, a.strata, a.n, a.p1, a.p2, a.delta, a.sd_diff)):
+            ap.error("--claim reads its inputs from the JSON file; drop --design/--n/--p1/--strata")
         with open(a.claim, encoding="utf-8") as fh:
             claim = json.load(fh)
         spec = _spec_from_claim(claim)
@@ -216,9 +234,13 @@ def main(argv=None):
         print(json.dumps(r, indent=1))
         label = "CLAIM REFUSED" if r["verdict"] == "REJECT" else (
             "CLAIM ALLOWED" if r["verdict"] == "ALLOW" else "CLAIM INCONCLUSIVE")
+        if spec.get("design") == "paired":
+            design_desc = f"n={spec.get('n')} pairs"
+        else:
+            design_desc = f"strata={spec.get('strata')}"
         extra = (f"n*={r['n_star']} for {int(r['target_power'] * 100)}% power"
                  if r.get("n_star") else "power not evaluated")
-        print(f"{label} — n={spec.get('n')} pairs: floor p_min {r['p_min_best_case']}; {extra}")
+        print(f"{label} — {design_desc}: floor p_min {r['p_min_best_case']}; {extra}")
         return EXIT[r["verdict"]]
     if not a.design:
         ap.error("--design is required (or use --claim)")

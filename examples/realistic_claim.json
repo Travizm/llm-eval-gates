@@ -1,0 +1,11 @@
+{
+  "illustrative": true,
+  "claim": "Model A beats model B on the 200-item benchmark: 52% vs 50% (+2 pp).",
+  "design": "paired",
+  "n": 200,
+  "m": 1,
+  "p1": 0.52,
+  "p2": 0.50,
+  "rho": 0.0,
+  "rho_assumed": true
+}
